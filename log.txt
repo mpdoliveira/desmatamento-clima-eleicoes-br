@@ -69,3 +69,8 @@
 [2026-11-30 14:00:09] Loaded datasets -> GEO: 1873 | INPE: 79485 | INMET: 127835 | TSE: 155424
 [2026-11-30 14:00:26] Saved unified panel with 232252 rows and 34 columns to C:\Users\marco\OneDrive\Documentos\GitHub\desmatamento-clima-eleicoes-br\data\processed\unified\unified_panel.parquet
 [2026-11-30 14:00:26] FINISHED DATA UNIFICATION
+--------------------------------------------------
+[2026-11-30 14:45:42] BEGAN DATA UNIFICATION
+[2026-11-30 14:45:45] Loaded datasets -> GEO: 1873 | INPE: 79485 | INMET: 127835 | TSE: 155424
+[2026-11-30 14:46:17] Saved unified panel with 232252 rows and 38 columns to C:\Users\marco\OneDrive\Documentos\GitHub\desmatamento-clima-eleicoes-br\data\processed\unified\unified_panel.parquet
+[2026-11-30 14:46:17] FINISHED DATA UNIFICATION
