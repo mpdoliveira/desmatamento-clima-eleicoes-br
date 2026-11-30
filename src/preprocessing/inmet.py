@@ -67,6 +67,7 @@ try:
         # if no header found the file will be ignored
         if header_row_idx is None:
             log(f"Could not find header in {input_file.name}")
+            continue
 
         file_stem = input_file.stem
         all_metadata[file_stem] = header_meta
@@ -81,7 +82,7 @@ try:
             na_values=["", "NA", "null", "-9999"],
         )
 
-        df.columns = df.columns.str.strip().str.upper()
+        df.columns = pd.Index([str(c).strip().upper() for c in df.columns])
 
         COLUMN_MAP = {
             "DATA": "date",
@@ -139,11 +140,11 @@ try:
         )
 
         # Group by month
-        dt = pd.to_datetime(df["date"])
-        df["MES"] = dt.dt.month
-        df["ANO"] = dt.dt.year
+        dt = pd.to_datetime(df["date"], format="mixed", dayfirst=True)
+        df["month"] = dt.dt.month.astype("int64")
+        df["year"] = dt.dt.year.astype("int64")
 
-        df = df.groupby(["MES", "ANO"], as_index=False).agg(
+        df = df.groupby(["year", "month"], as_index=False).agg(
             {
                 "temp_c": "mean",  # Average hourly temperature
                 "humidity_pct": "mean",  # Average hourly humidity
@@ -152,18 +153,20 @@ try:
             }
         )
 
-        df["LONGITUDE"] = pd.to_numeric(
+        df["station_id"] = str(header_meta.get("CODIGO (WMO)", file_stem)).strip()
+
+        df["longitude"] = pd.to_numeric(
             str(header_meta.get("LONGITUDE", "")).replace(",", "."), errors="coerce"
         )
-        df["LONGITUDE"] = df["LONGITUDE"].astype("float64")
+        df["longitude"] = df["longitude"].astype("float64")
 
-        df["LATITUDE"] = pd.to_numeric(
+        df["latitude"] = pd.to_numeric(
             str(header_meta.get("LATITUDE", "")).replace(",", "."), errors="coerce"
         )
-        df["LATITUDE"] = df["LATITUDE"].astype("float64")
+        df["latitude"] = df["latitude"].astype("float64")
 
         table = pa.Table.from_pandas(df, preserve_index=False)
-        
+
         if writer is None:
             writer = pq.ParquetWriter(output_file, table.schema)
         else:
@@ -185,5 +188,5 @@ finally:
         json.dumps(all_metadata, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
-    log(f"Metadata saved to .json")
+    log("Metadata saved to .json")
     log("FINISHED INMET PREPROCESSING")
