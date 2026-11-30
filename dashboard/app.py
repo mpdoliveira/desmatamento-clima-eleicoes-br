@@ -1,194 +1,156 @@
-"""Ponto de entrada do dashboard Streamlit para análise de Clima, Desmatamento e Eleições."""
-
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 import pandas as pd
 import streamlit as st
 
-# Garante resolução de `src` e `dashboard` quando executado via `streamlit run dashboard/app.py`
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from dashboard.components.climate_tab import render_climate_tab
+from dashboard.components.combined_tab import render_combined_tab
+from dashboard.components.deforestation_tab import render_deforestation_tab
+from dashboard.components.elections_tab import render_elections_tab
+from dashboard.data_loader import (
+    load_climate_data,
+    load_deforestation_data,
+    load_elections_data,
+    load_simplified_geojson,
+    load_unified_panel,
+)
 
-from dashboard.components.climate_tab import render_climate_tab  # noqa: E402
-from dashboard.components.combined_tab import render_combined_tab  # noqa: E402
-from dashboard.components.deforestation_tab import render_deforestation_tab  # noqa: E402
-from dashboard.components.elections_tab import render_elections_tab  # noqa: E402
-from dashboard.components.elections_analytics import load_tse_data_from_disk  # noqa: E402
-from dashboard.data_loader import load_inmet_data_from_disk  # noqa: E402
-from dashboard.models import GlobalFilters  # noqa: E402
-
-
-@st.cache_data(show_spinner="Carregando dados meteorológicos do INMET...")
-def get_inmet_dataset() -> pd.DataFrame:
-    """Carrega e mantém em cache o dataset meteorológico enriquecido."""
-    return load_inmet_data_from_disk()
-
-
-@st.cache_data(show_spinner="Carregando dados eleitorais do TSE...")
-def get_tse_dataset() -> pd.DataFrame:
-    """Carrega e mantém em cache o dataset de prefeitos eleitos do TSE."""
-    return load_tse_data_from_disk()
+st.set_page_config(
+    page_title="Clima, Urnas e Desmatamento — Brasil",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
 
-def _render_sidebar_filters(df: pd.DataFrame) -> GlobalFilters:
-    st.sidebar.header("Filtros Globais")
+def _apply_global_filters(
+    df: pd.DataFrame,
+    year_range: tuple[int, int],
+    ufs: list[str],
+    biomes: list[str],
+    munis: list[str],
+) -> pd.DataFrame:
+    if df is None or df.empty:
+        return df
 
-    only_brazil = st.sidebar.checkbox(
-        "Restringir ao território brasileiro",
-        value=True,
-        help="Exclui estações fora da área continental/insular brasileira (ex.: módulo antártico Criosfera).",
-    )
+    mask = pd.Series(True, index=df.index)
 
-    scoped = df
-    if only_brazil and "is_continental_br" in df.columns:
-        scoped = df[df["is_continental_br"].fillna(False)]
+    year_col = next((c for c in ["year", "ANO", "election_year"] if c in df.columns), None)
+    if year_col:
+        y_vals = pd.to_numeric(df[year_col], errors="coerce")
+        mask &= (y_vals >= year_range[0]) & (y_vals <= year_range[1])
 
-    available_years = (
-        sorted(scoped["ANO"].dropna().astype(int).unique().tolist())
-        if "ANO" in scoped.columns
-        else []
-    )
+    uf_col = next((c for c in ["uf", "UF"] if c in df.columns), None)
+    if uf_col and ufs:
+        mask &= df[uf_col].astype(str).isin(ufs)
 
-    year_mode = st.sidebar.radio(
-        "Recorte temporal (Anos)",
-        options=["2026", "Últimos 5 anos", "Todos os anos", "Seleção manual"],
-        index=0,
-    )
-    if year_mode == "2026":
-        if 2026 in available_years:
-            selected_years = [2026]
-        else:
-            selected_years = available_years[-1:] if available_years else []
-    elif year_mode == "Últimos 5 anos":
-        selected_years = available_years[-5:] if available_years else []
-    elif year_mode == "Todos os anos":
-        selected_years = available_years
-    else:
-        default_manual = available_years[-3:] if available_years else []
-        selected_years = st.sidebar.multiselect(
-            "Anos",
-            options=available_years,
-            default=default_manual,
-        )
+    biome_col = next((c for c in ["biomes", "biome", "BIOMA"] if c in df.columns), None)
+    if biome_col and biomes:
+        mask &= df[biome_col].astype(str).isin(biomes)
 
-    if selected_years and "ANO" in scoped.columns:
-        scoped = scoped[scoped["ANO"].isin(selected_years)]
+    muni_col = next((c for c in ["municipality_name", "NM_MUN"] if c in df.columns), None)
+    if muni_col and munis:
+        mask &= df[muni_col].astype(str).isin(munis)
 
-    available_regions = (
-        sorted(scoped["REGIAO"].dropna().astype(str).unique().tolist())
-        if "REGIAO" in scoped.columns
-        else []
-    )
-    selected_regions = (
-        st.sidebar.multiselect(
-            "Regiões",
-            options=available_regions,
-            default=[],
-            placeholder="Todas as regiões",
-        )
-        if available_regions
-        else []
-    )
-    if selected_regions and "REGIAO" in scoped.columns:
-        scoped = scoped[scoped["REGIAO"].isin(selected_regions)]
-
-    available_ufs = (
-        sorted(scoped["UF"].dropna().astype(str).unique().tolist())
-        if "UF" in scoped.columns
-        else []
-    )
-    selected_ufs = (
-        st.sidebar.multiselect(
-            "Estados (UF)",
-            options=available_ufs,
-            default=[],
-            placeholder="Todas as UFs",
-        )
-        if available_ufs
-        else []
-    )
-    if selected_ufs and "UF" in scoped.columns:
-        scoped = scoped[scoped["UF"].isin(selected_ufs)]
-
-    available_stations = (
-        sorted(scoped["station_label"].dropna().astype(str).unique().tolist())
-        if "station_label" in scoped.columns
-        else []
-    )
-    selected_stations = (
-        st.sidebar.multiselect(
-            "Estações meteorológicas",
-            options=available_stations,
-            default=[],
-            placeholder="Todas as estações",
-        )
-        if available_stations
-        else []
-    )
-
-    st.sidebar.divider()
-    st.sidebar.caption(
-        f"Base INMET carregada: {len(df):,} linhas | "
-        f"{len(available_years)} anos disponíveis neste filtro.".replace(",", ".")
-    )
-
-    return GlobalFilters(
-        years=tuple(selected_years),
-        regions=tuple(selected_regions),
-        ufs=tuple(selected_ufs),
-        stations=tuple(selected_stations),
-        only_brazil_territory=only_brazil,
-    )
+    return df.loc[mask]
 
 
 def main() -> None:
-    """Configura a página Streamlit, filtros globais e abas modulares."""
-    st.set_page_config(
-        page_title="Clima, Desmatamento e Eleições — Brasil",
-        page_icon="🌎",
-        layout="wide",
-        initial_sidebar_state="expanded",
+    st.title("Clima, Urnas e Desmatamento — Painel Analítico")
+    st.caption("Integração espaço-temporal: INPE (Desmatamento), INMET (Clima) e TSE (Eleições)")
+
+    panel_df = load_unified_panel()
+    geojson = load_simplified_geojson()
+
+    if not panel_df.empty and "year" in panel_df.columns:
+        min_year = int(panel_df["year"].dropna().min())
+        max_year = int(panel_df["year"].dropna().max())
+    else:
+        min_year, max_year = 2003, 2024
+
+    avail_ufs = (
+        sorted(panel_df["uf"].astype(str).dropna().unique().tolist())
+        if not panel_df.empty and "uf" in panel_df.columns
+        else []
+    )
+    avail_biomes = (
+        sorted(panel_df["biomes"].astype(str).dropna().unique().tolist())
+        if not panel_df.empty and "biomes" in panel_df.columns
+        else []
+    )
+    avail_munis = (
+        sorted(panel_df["municipality_name"].astype(str).dropna().unique().tolist())
+        if not panel_df.empty and "municipality_name" in panel_df.columns
+        else []
     )
 
-    st.title("Painel Integrado: Clima, Desmatamento e Eleições no Brasil")
-    st.caption(
-        "Exploração interativa da régua meteorológica (INMET) preparada para integração "
-        "com dados eleitorais (TSE) e de desmatamento."
-    )
+    st.sidebar.header("Filtros Globais")
+    with st.sidebar.form("global_filters_form"):
+        pol_scope = st.radio(
+            "Esfera Política:",
+            options=["Prefeito (Municipal)", "Presidente (Federal)"],
+            index=0,
+        )
+        year_range = st.slider(
+            "Intervalo de Anos:",
+            min_value=min_year,
+            max_value=max_year,
+            value=(min_year, max_year),
+        )
+        sel_ufs = st.multiselect(
+            "Unidade Federativa (UF):",
+            options=avail_ufs,
+            default=[],
+            placeholder="Todas as UFs",
+        )
+        sel_biomes = st.multiselect(
+            "Bioma:",
+            options=avail_biomes,
+            default=[],
+            placeholder="Todos os Biomas",
+        )
+        sel_munis = st.multiselect(
+            "Município:",
+            options=avail_munis,
+            default=[],
+            placeholder="Todos os Municípios",
+        )
+        st.form_submit_button("🔄 Aplicar Filtros", use_container_width=True)
 
-    try:
-        inmet_df = get_inmet_dataset()
-    except FileNotFoundError as exc:
-        st.error(str(exc))
-        st.stop()
+    filtered_panel = _apply_global_filters(panel_df, year_range, sel_ufs, sel_biomes, sel_munis)
 
-    tse_df = get_tse_dataset()
-    filters = _render_sidebar_filters(inmet_df)
-
-    tab_climate, tab_elections, tab_deforestation, tab_combined = st.tabs(
+    tab_integrated, tab_inpe, tab_inmet, tab_tse = st.tabs(
         [
-            "🌦️ Clima (INMET)",
+            "🔗 Análise Integrada",
+            "🌳 Desmatamento (INPE)",
+            "🌦️ Meteorologia (INMET)",
             "🗳️ Eleições (TSE)",
-            "🌳 Desmatamento",
-            "🔗 Análise Combinada",
         ]
     )
 
-    with tab_climate:
-        render_climate_tab(inmet_df, filters)
+    with tab_integrated:
+        render_combined_tab(filtered_panel, geojson, pol_scope)
 
-    with tab_elections:
-        render_elections_tab(tse_df, filters)
+    with tab_inpe:
+        inpe_df = load_deforestation_data()
+        filtered_inpe = _apply_global_filters(inpe_df, year_range, sel_ufs, sel_biomes, sel_munis)
+        render_deforestation_tab(filtered_inpe)
 
-    with tab_deforestation:
-        render_deforestation_tab(filters)
+    with tab_inmet:
+        inmet_df = load_climate_data()
+        filtered_inmet = _apply_global_filters(inmet_df, year_range, sel_ufs, sel_biomes, sel_munis)
+        render_climate_tab(filtered_inmet)
 
-    with tab_combined:
-        render_combined_tab(filters)
+    with tab_tse:
+        tse_df = load_elections_data()
+        filtered_tse = _apply_global_filters(tse_df, year_range, sel_ufs, sel_biomes, sel_munis)
+        render_elections_tab(filtered_tse, pol_scope)
 
 
 if __name__ == "__main__":

@@ -1,328 +1,173 @@
-"""Aba de análise das eleições municipais (TSE — prefeitos eleitos)."""
-
 from __future__ import annotations
-
-from typing import Any
 
 import pandas as pd
 import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard.components.elections_analytics import (
-    ALIGNMENT_COLORS,
-    ALIGNMENT_LABELS,
-    ALIGNMENT_ORDER,
-    compute_alignment_by_year,
-    compute_alignment_trend,
-    compute_shift_between_elections,
-    compute_tse_kpis,
-    compute_top_parties_by_alignment,
-    filter_tse,
-)
-from dashboard.models import GlobalFilters
+from dashboard.components.static_map import render_static_br_map
+
+ALIGNMENT_LABELS = {
+    "far_left": "Extrema-Esquerda",
+    "left": "Esquerda",
+    "center_left": "Centro-Esquerda",
+    "center": "Centro",
+    "center_right": "Centro-Direita",
+    "right": "Direita",
+    "far_right": "Extrema-Direita",
+    "other": "Outros / Não Classificado",
+}
+
+ALIGNMENT_ORDER = [
+    "Extrema-Esquerda",
+    "Esquerda",
+    "Centro-Esquerda",
+    "Centro",
+    "Centro-Direita",
+    "Direita",
+    "Extrema-Direita",
+    "Outros / Não Classificado",
+]
+
+ALIGNMENT_COLORS = {
+    "Extrema-Esquerda": "#7f0000",
+    "Esquerda": "#d73027",
+    "Centro-Esquerda": "#fc8d59",
+    "Centro": "#fee08b",
+    "Centro-Direita": "#91bfdb",
+    "Direita": "#4575b4",
+    "Extrema-Direita": "#313695",
+    "Outros / Não Classificado": "#9e9e9e",
+}
 
 
-def _fmt_pct(value: Any, decimals: int = 1) -> str:
-    if value is None or pd.isna(value):
-        return "—"
-    return f"{float(value):.{decimals}f}%"
+def render_elections_tab(df: pd.DataFrame, pol_scope: str) -> None:
+    is_mayor = pol_scope.startswith("Prefeito")
+    entity_noun = "Prefeito" if is_mayor else "Presidente"
+    st.subheader(f"Panorama Eleitoral e Alinhamento Partidário — {entity_noun} (TSE)")
 
-
-def _ordered_alignments(df_cols: list[str]) -> list[str]:
-    return [a for a in ALIGNMENT_ORDER if a in df_cols]
-
-
-def _render_tse_kpis(df: pd.DataFrame) -> None:
-    kpis = compute_tse_kpis(df)
-    cols = st.columns(5)
-    cols[0].metric("Prefeitos eleitos", f"{kpis['total_mayors']:,}".replace(",", "."))
-    cols[1].metric("Eleições analisadas", kpis["years_count"])
-    cols[2].metric("Alinhamento dominante", kpis["top_alignment"])
-    cols[3].metric(
-        "% alinhamento dominante",
-        _fmt_pct(kpis["top_alignment_pct"]),
-    )
-    cols[4].metric(
-        "Partido com mais vitórias",
-        f"{kpis['top_party']} ({kpis['top_party_count']})",
-    )
-
-
-def _render_stacked_bar(df: pd.DataFrame) -> None:
-    st.subheader("Distribuição do Espectro Político por Eleição")
-    st.caption(
-        "Proporção de prefeitos eleitos por alinhamento ideológico em cada ano eleitoral. "
-        "O alinhamento 'Outros / não mapeado' agrupa partidos sem classificação definida no pré-processamento."
-    )
-
-    view = st.radio(
-        "Visualizar como",
-        ["Percentual (%)", "Número absoluto de eleitos"],
-        horizontal=True,
-        key="elections_stack_view",
-    )
-    as_pct = view == "Percentual (%)"
-
-    pivot = compute_alignment_by_year(df, as_pct=as_pct)
-    if pivot.empty:
-        st.info("Sem dados para o recorte selecionado.")
+    if df is None or df.empty:
+        st.warning("Nenhum dado eleitoral disponível para os filtros globais.")
         return
 
-    ordered_cols = _ordered_alignments([c for c in pivot.columns if c != "election_year"])
+    work = df.copy()
 
-    fig = go.Figure()
-    for aln in ordered_cols:
-        label = ALIGNMENT_LABELS.get(aln, aln)
-        color = ALIGNMENT_COLORS.get(aln, "#b0bec5")
-        hover_tmpl = (
-            f"<b>{label}</b><br>Ano: %{{x}}<br>"
-            + ("Percentual: %{y:.1f}%<extra></extra>" if as_pct else "Eleitos: %{y:,.0f}<extra></extra>")
-        )
-        fig.add_trace(
-            go.Bar(
-                name=label,
-                x=pivot["election_year"],
-                y=pivot[aln],
-                marker_color=color,
-                hovertemplate=hover_tmpl,
-            )
-        )
+    if not is_mayor and "president_alignment" in work.columns:
+        work["align_raw"] = work["president_alignment"].astype(str)
+        work["party_col"] = work["president_party_acronym"].astype(str)
+        work["cycle_col"] = ((work["year"].astype(int) - 1) // 4) * 4 + 2
+    else:
+        raw_a = "mayor_alignment" if "mayor_alignment" in work.columns else "alignment"
+        raw_p = "mayor_party_acronym" if "mayor_party_acronym" in work.columns else "party_acronym"
+        raw_y = "mayor_election_year" if "mayor_election_year" in work.columns else "election_year"
+        work["align_raw"] = work[raw_a].astype(str) if raw_a in work.columns else "other"
+        work["party_col"] = work[raw_p].astype(str) if raw_p in work.columns else "N/A"
+        work["cycle_col"] = pd.to_numeric(work[raw_y], errors="coerce") if raw_y in work.columns else work.get("year")
 
-    fig.update_layout(
-        barmode="stack",
-        xaxis=dict(
-            title="Ano da Eleição",
-            tickmode="array",
-            tickvals=pivot["election_year"].tolist(),
-            ticktext=[str(y) for y in pivot["election_year"].tolist()],
-        ),
-        yaxis=dict(title="% de prefeitos eleitos" if as_pct else "Prefeitos eleitos"),
-        legend=dict(title="Alinhamento", orientation="h", y=-0.25),
-        height=440,
-        margin=dict(b=120),
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-
-def _render_trend_lines(df: pd.DataFrame) -> None:
-    st.subheader("Evolução Temporal por Alinhamento (Tendências)")
-    st.caption(
-        "Percentual de prefeitos eleitos por alinhamento em cada eleição municipal (a cada 4 anos). "
-        "Use as legendas para isolar alinhamentos específicos."
+    work["alignment_label"] = (
+        work["align_raw"].str.strip().str.lower().map(ALIGNMENT_LABELS).fillna("Outros / Não Classificado")
     )
 
-    trend = compute_alignment_trend(df)
-    if trend.empty:
-        st.info("Sem dados de tendência para o recorte selecionado.")
+    dedup_keys = [c for c in ["cycle_col", "municipality_name", "party_col", "alignment_label"] if c in work.columns]
+    if dedup_keys:
+        work = work.drop_duplicates(subset=dedup_keys).copy()
+
+    f1, f2 = st.columns([2, 2])
+    with f1:
+        cycles = sorted(work["cycle_col"].dropna().unique().astype(int).tolist())
+        sel_cycles = st.multiselect(
+            "Ciclos Eleitorais:",
+            options=cycles,
+            default=cycles,
+            key=f"tse_cycles_{entity_noun}",
+        )
+    with f2:
+        top_n = st.slider("Top partidos no ranking:", 5, 25, 12, key=f"tse_top_n_{entity_noun}")
+
+    if sel_cycles:
+        work = work[work["cycle_col"].isin(sel_cycles)]
+
+    if work.empty:
+        st.info("Nenhum registro eleitoral encontrado para os ciclos selecionados.")
         return
 
-    fig = go.Figure()
-    for aln in ALIGNMENT_ORDER:
-        sub = trend[trend["alignment"] == aln]
-        if sub.empty:
-            continue
-        label = ALIGNMENT_LABELS.get(aln, aln)
-        color = ALIGNMENT_COLORS.get(aln, "#b0bec5")
-        fig.add_trace(
-            go.Scatter(
-                name=label,
-                x=sub["election_year"],
-                y=sub["pct"],
-                mode="lines+markers",
-                line=dict(color=color, width=2.5),
-                marker=dict(size=8),
-                hovertemplate=(
-                    f"<b>{label}</b><br>Ano: %{{x}}<br>"
-                    "Percentual: %{y:.1f}%<br>"
-                    "Eleitos: %{customdata}<extra></extra>"
-                ),
-                customdata=sub["count"].tolist(),
-            )
-        )
+    top_party = work["party_col"].value_counts().idxmax()
+    top_align = work["alignment_label"].value_counts().idxmax()
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Registros Eleitorais", f"{len(work):,}".replace(",", "."))
+    k2.metric("Partido Mais Frequente", top_party)
+    k3.metric("Espectro Predominante", top_align)
 
-    election_years = sorted(trend["election_year"].unique().tolist())
-    fig.update_layout(
-        xaxis=dict(
-            title="Ano da Eleição",
-            tickmode="array",
-            tickvals=election_years,
-            ticktext=[str(y) for y in election_years],
-        ),
-        yaxis=dict(title="% de prefeitos eleitos", range=[0, None]),
-        legend=dict(title="Alinhamento", orientation="h", y=-0.25),
-        height=440,
-        margin=dict(b=120),
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-
-def _render_shift_chart(df: pd.DataFrame) -> None:
-    shift = compute_shift_between_elections(df)
-    if shift.empty:
-        return
-
-    latest = int(shift["latest_year"].iloc[0])
-    previous = int(shift["previous_year"].iloc[0])
-    st.subheader(f"Variação entre {previous} e {latest}")
-    st.caption(
-        f"Diferença percentual de prefeitos eleitos por alinhamento entre as eleições de {previous} e {latest}. "
-        "Barras positivas indicam crescimento; negativas indicam recuo."
-    )
-
-    fig = go.Figure(
-        go.Bar(
-            x=shift["label"],
-            y=shift["delta"],
-            marker_color=[
-                ALIGNMENT_COLORS.get(a, "#b0bec5") for a in shift["alignment"]
-            ],
-            text=[f"{d:+.1f}pp" for d in shift["delta"]],
-            textposition="outside",
-            hovertemplate=(
-                "<b>%{x}</b><br>"
-                f"{previous}: %{{customdata[0]:.1f}}%<br>"
-                f"{latest}: %{{customdata[1]:.1f}}%<br>"
-                "Variação: %{y:+.1f} pp<extra></extra>"
-            ),
-            customdata=list(zip(shift["pct_previous"], shift["pct_latest"])),
-        )
-    )
-    fig.add_hline(y=0, line_color="black", line_width=1)
-    fig.update_layout(
-        xaxis_title="Alinhamento",
-        yaxis_title="Variação (pp)",
-        height=380,
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-
-def _render_parties_breakdown(df: pd.DataFrame) -> None:
-    st.subheader("Top Partidos por Alinhamento")
-    st.caption("Partidos com mais prefeitos eleitos dentro de cada grupo ideológico no recorte ativo.")
-
-    top = compute_top_parties_by_alignment(df, top_n=6)
-    if top.empty:
-        st.info("Sem dados de partidos para o recorte selecionado.")
-        return
-
-    ordered_alns = [a for a in ALIGNMENT_ORDER if a in top["alignment"].unique()]
-    n_cols = 4
-    rows = [ordered_alns[i : i + n_cols] for i in range(0, len(ordered_alns), n_cols)]
-
-    for row in rows:
-        cols = st.columns(len(row))
-        for col_widget, aln in zip(cols, row):
-            with col_widget:
-                label = ALIGNMENT_LABELS.get(aln, aln)
-                color = ALIGNMENT_COLORS.get(aln, "#b0bec5")
-                sub = top[top["alignment"] == aln].sort_values("count", ascending=False)
-
-                fig = go.Figure(
-                    go.Bar(
-                        x=sub["party_acronym"],
-                        y=sub["count"],
-                        marker_color=color,
-                        hovertemplate="<b>%{x}</b><br>Eleitos: %{y}<extra></extra>",
-                    )
-                )
-                fig.update_layout(
-                    title=dict(text=label, font=dict(size=13)),
-                    xaxis_title=None,
-                    yaxis_title="Eleitos",
-                    height=240,
-                    margin=dict(l=10, r=10, t=40, b=10),
-                    showlegend=False,
-                )
-                st.plotly_chart(fig, use_container_width=True)
-
-
-def _render_heatmap(df: pd.DataFrame) -> None:
-    with st.expander("Heatmap: alinhamento × ano eleitoral", expanded=False):
-        pivot = compute_alignment_by_year(df, as_pct=True)
-        if pivot.empty:
-            st.info("Sem dados.")
-            return
-        ordered_cols = _ordered_alignments([c for c in pivot.columns if c != "election_year"])
-        labels = [ALIGNMENT_LABELS.get(c, c) for c in ordered_cols]
-        z = pivot[ordered_cols].values.T.tolist()
-        text = [[f"{v:.1f}%" for v in row] for row in z]
-
-        fig = go.Figure(
-            go.Heatmap(
-                z=z,
-                x=pivot["election_year"].tolist(),
-                y=labels,
-                text=text,
-                texttemplate="%{text}",
-                colorscale="RdBu",
-                reversescale=True,
-                zmin=0,
-                hovertemplate="<b>%{y}</b><br>Ano: %{x}<br>%{z:.1f}%<extra></extra>",
-            )
-        )
-        fig.update_layout(
-            height=320,
-            margin=dict(l=0, r=0, t=10, b=0),
-            xaxis=dict(tickmode="array", tickvals=pivot["election_year"].tolist()),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-
-def render_elections_tab(tse_df: pd.DataFrame, filters: GlobalFilters) -> None:
-    """Renderiza a aba completa de eleições municipais (TSE)."""
-    if tse_df.empty:
-        st.warning("Dados eleitorais do TSE não encontrados em `data/processed/tse/tse.parquet`.")
-        return
-
-    # Sidebar: year filter uses election years, not climate years
-    tse_election_years = sorted(tse_df["election_year"].dropna().astype(int).unique().tolist())
-
-    st.subheader("Filtros da Aba Eleitoral")
-    col_f1, col_f2 = st.columns([2, 2])
-    with col_f1:
-        selected_tse_years = st.multiselect(
-            "Anos eleitorais",
-            options=tse_election_years,
-            default=tse_election_years,
-            key="tse_year_filter",
-            help="Eleições municipais ocorrem a cada 4 anos. Selecione os ciclos a comparar.",
-        )
-    with col_f2:
-        available_alns = [a for a in ALIGNMENT_ORDER if a in tse_df["alignment"].unique()]
-        selected_alns = st.multiselect(
-            "Alinhamentos",
-            options=available_alns,
-            format_func=lambda a: ALIGNMENT_LABELS.get(a, a),
-            default=available_alns,
-            key="tse_alignment_filter",
-        )
-
-    filtered = filter_tse(tse_df, years=tuple(selected_tse_years))
-    if selected_alns:
-        filtered = filtered[filtered["alignment"].isin(selected_alns)]
-
-    if filtered.empty:
-        st.warning("Nenhum registro corresponde aos filtros selecionados.")
-        return
-
-    st.caption(
-        "⚠️ **Nota metodológica:** o alinhamento ideológico é uma classificação simplificada "
-        "baseada no partido do candidato eleito. Partidos sem mapeamento são agrupados em 'Outros'."
-    )
     st.divider()
 
-    _render_tse_kpis(filtered)
-    st.divider()
+    col_left, col_right = st.columns([3, 2])
 
-    col_left, col_right = st.columns(2)
     with col_left:
-        _render_stacked_bar(filtered)
-    with col_right:
-        _render_trend_lines(filtered)
+        cycle_df = (
+            work.groupby(["cycle_col", "alignment_label"], as_index=False)
+            .size()
+            .rename(columns={"size": "count"})
+        )
+        cycle_df["cycle_str"] = cycle_df["cycle_col"].astype(int).astype(str)
+        fig_cycles = px.bar(
+            cycle_df,
+            x="cycle_str",
+            y="count",
+            color="alignment_label",
+            barmode="stack",
+            color_discrete_map=ALIGNMENT_COLORS,
+            category_orders={"alignment_label": ALIGNMENT_ORDER},
+            labels={"cycle_str": "Ciclo Eleitoral", "count": "Registros", "alignment_label": "Espectro"},
+            title=f"Distribuição Ideológica por Ciclo ({entity_noun})",
+        )
+        fig_cycles.update_layout(height=390)
+        st.plotly_chart(fig_cycles, use_container_width=True)
 
-    st.divider()
-    _render_shift_chart(filtered)
-    st.divider()
-    _render_parties_breakdown(filtered)
-    _render_heatmap(filtered)
+        party_df = (
+            work.groupby(["party_col", "alignment_label"], as_index=False)
+            .size()
+            .rename(columns={"size": "wins"})
+            .sort_values("wins", ascending=False)
+            .head(top_n)
+        )
+        fig_parties = px.bar(
+            party_df.sort_values("wins", ascending=True),
+            x="wins",
+            y="party_col",
+            orientation="h",
+            color="alignment_label",
+            color_discrete_map=ALIGNMENT_COLORS,
+            category_orders={"alignment_label": ALIGNMENT_ORDER},
+            labels={"wins": "Mandatos / Ocorrências", "party_col": "Partido", "alignment_label": "Espectro"},
+            title=f"Top {top_n} Partidos ({entity_noun})",
+        )
+        fig_parties.update_layout(height=400)
+        st.plotly_chart(fig_parties, use_container_width=True)
+
+    with col_right:
+        st.markdown("#### Mapa Estático de Alinhamento Político (TSE)")
+        lat_col = next((c for c in ["latitude", "LATITUDE", "lat"] if c in work.columns), None)
+        lon_col = next((c for c in ["longitude", "LONGITUDE", "lon"] if c in work.columns), None)
+        if lat_col and lon_col:
+            png_bytes = render_static_br_map(
+                work,
+                lat_col=lat_col,
+                lon_col=lon_col,
+                cat_col="alignment_label",
+                color_map=ALIGNMENT_COLORS,
+                title=f"Alinhamento Ideológico — {entity_noun}",
+            )
+            st.image(png_bytes, use_container_width=True)
+        else:
+            st.info(
+                "Coordenadas municipais não constam isoladamente em `tse.parquet`; "
+                "o mapa coroplético completo está na aba **Análise Integrada**."
+            )
+
+    with st.expander("Consultar tabela eleitoral e exportar CSV"):
+        st.dataframe(work.head(500), use_container_width=True, hide_index=True)
+        st.download_button(
+            label="⬇️ Baixar dados TSE filtrados (CSV)",
+            data=work.head(50000).to_csv(index=False).encode("utf-8"),
+            file_name=f"eleicoes_tse_{entity_noun.lower()}.csv",
+            mime="text/csv",
+        )
