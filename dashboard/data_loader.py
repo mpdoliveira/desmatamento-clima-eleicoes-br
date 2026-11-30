@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import streamlit as st
 
 from src.paths import PROCESSED_DATA_DIR
 
@@ -224,3 +225,20 @@ def load_inmet_data_from_disk(
         meta_df = build_metadata_dataframe({})
 
     return enrich_inmet_with_metadata(df, meta_df)
+
+@st.cache_data
+def load_elections_data() -> pd.DataFrame:
+    """Carrega os dados eleitorais processados do TSE."""
+    tse_file = PROCESSED_DATA_DIR / "tse" / "tse.parquet"
+    if not tse_file.exists():
+        return pd.DataFrame(
+            columns=[
+                "election_year",
+                "municipality_name",
+                "party_acronym",
+                "party_name",
+                "election_month",
+                "alignment",
+            ]
+        )
+    return pd.read_parquet(tse_file)

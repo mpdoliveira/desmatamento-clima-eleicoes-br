@@ -17,6 +17,7 @@ from dashboard.components.climate_tab import render_climate_tab  # noqa: E402
 from dashboard.components.combined_tab import render_combined_tab  # noqa: E402
 from dashboard.components.deforestation_tab import render_deforestation_tab  # noqa: E402
 from dashboard.components.elections_tab import render_elections_tab  # noqa: E402
+from dashboard.components.elections_analytics import load_tse_data_from_disk  # noqa: E402
 from dashboard.data_loader import load_inmet_data_from_disk  # noqa: E402
 from dashboard.models import GlobalFilters  # noqa: E402
 
@@ -25,6 +26,12 @@ from dashboard.models import GlobalFilters  # noqa: E402
 def get_inmet_dataset() -> pd.DataFrame:
     """Carrega e mantém em cache o dataset meteorológico enriquecido."""
     return load_inmet_data_from_disk()
+
+
+@st.cache_data(show_spinner="Carregando dados eleitorais do TSE...")
+def get_tse_dataset() -> pd.DataFrame:
+    """Carrega e mantém em cache o dataset de prefeitos eleitos do TSE."""
+    return load_tse_data_from_disk()
 
 
 def _render_sidebar_filters(df: pd.DataFrame) -> GlobalFilters:
@@ -159,6 +166,7 @@ def main() -> None:
         st.error(str(exc))
         st.stop()
 
+    tse_df = get_tse_dataset()
     filters = _render_sidebar_filters(inmet_df)
 
     tab_climate, tab_elections, tab_deforestation, tab_combined = st.tabs(
@@ -174,7 +182,7 @@ def main() -> None:
         render_climate_tab(inmet_df, filters)
 
     with tab_elections:
-        render_elections_tab(filters)
+        render_elections_tab(tse_df, filters)
 
     with tab_deforestation:
         render_deforestation_tab(filters)

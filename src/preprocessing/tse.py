@@ -1,3 +1,4 @@
+import unicodedata
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -51,7 +52,7 @@ try:
             low_memory=False,
         )
 
-        df.columns = df.columns.str.strip().str.upper()
+        df.columns = pd.Index([str(c).strip().upper() for c in df.columns])
 
         COLUMN_MAP = {
             "ANO_ELEICAO": "election_year",
@@ -72,10 +73,9 @@ try:
 
         df = df.rename(columns=COLUMN_MAP)
 
-        df = df[
-            (df["office_name"].str.strip().str.upper() == "PREFEITO")
-            & (df["turn_result"].str.strip().str.upper() == "ELEITO")
-        ].copy()
+        office = df["office_name"].fillna("").astype("string").str.strip().str.upper()
+        result = df["turn_result"].fillna("").astype("string").str.strip().str.upper()
+        df = df[(office == "PREFEITO") & (result == "ELEITO")].copy()
 
         # Remove unnecessary columns
         df = df.drop(
@@ -89,13 +89,29 @@ try:
                     "municipality_name",
                     "party_acronym",
                     "party_name",
+                    "uf",
                 ]
             ],
             errors="ignore",
         )
 
         # Sort by election date so supplementary elections override original ones
-        df["election_month"] = pd.to_datetime(df["election_date"], format="%d/%m/%Y").dt.month
+        df["election_date"] = pd.to_datetime(
+            df["election_date"], format="%d/%m/%Y", errors="coerce"
+        )
+        df["uf"] = df["uf"].fillna("").astype(str).str.strip().str.upper()
+        df["municipality_name"] = df["municipality_name"].fillna("").astype(str).str.strip()
+        df["municipality_name_norm"] = df["municipality_name"].apply(
+            lambda x: "".join(
+                c
+                for c in unicodedata.normalize("NFKD", x)
+                if not unicodedata.combining(c)
+            ).upper()
+        )
+        df = df.sort_values("election_date").drop_duplicates(
+            subset=["election_year", "uf", "municipality_name_norm"], keep="last"
+        )
+        df["election_month"] = df["election_date"].dt.month.astype("Int64")
         df = df.drop(columns=["election_date"])
 
         # Map party ideological alignment
@@ -195,14 +211,17 @@ try:
             "PTC": 7.86, "AGIR": 7.86, "PRN": 7.86, "DC": 8.11, "PSDC": 8.11,
             "PSL": 8.11, "NOVO": 8.13, "PP": 8.20, "PPB": 8.20, "PSC": 8.33,
             "UNIAO": 8.34, "UNIÃO": 8.34, "PATRIOTA": 8.55, "PATRI": 8.55, "PEN": 8.55,
-            "DEM": 8.57, "PFL": 8.57,
+            "DEM": 8.57, "PFL": 8.57, "PRONA": 9.00,
         }
-        
-        df["party_acronym"] = df["party_acronym"].str.strip().str.upper()
+
+        df["party_acronym"] = df["party_acronym"].astype(str).str.strip().str.upper()
         df["alignment"] = df["party_acronym"].map(PARTY_ALIGNMENT_MAP).fillna("other")
-        df["aligment_score"] = df["party_acronym"].map(PARTY_SCORE_MAP)
+        df["alignment_score"] = df["party_acronym"].map(PARTY_SCORE_MAP).astype("float64")
 
         df["election_year"] = df["election_year"].astype("int64")
+        df["year"] = df["election_year"].apply(lambda y: list(range(y + 1, y + 5)))
+        df = df.explode("year", ignore_index=True)
+        df["year"] = df["year"].astype("int64")
 
         table = pa.Table.from_pandas(df, preserve_index=False)
 
