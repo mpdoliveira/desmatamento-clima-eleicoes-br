@@ -125,13 +125,12 @@ def _assign_nearest_climate(geo_df: pd.DataFrame, inmet_df: pd.DataFrame) -> pd.
     return pd.concat(results, ignore_index=True)
 
 
-# 1. Load processed datasets
+# Load processed datasets
 geo = pd.read_parquet(geo_file)
 inpe = pd.read_parquet(inpe_file)
 inmet = pd.read_parquet(inmet_file)
 tse = pd.read_parquet(tse_file)
 
-# Padroniza chave IBGE (7 dígitos string) para evitar falha silenciosa no filtro/merge
 geo["ibge_municipality_code"] = (
     geo["ibge_municipality_code"].astype(str).str.strip().str.zfill(7)
 )
@@ -143,7 +142,7 @@ log(
     f"Loaded datasets -> GEO: {len(geo)} | INPE: {len(inpe)} | INMET: {len(inmet)} | TSE: {len(tse)}"
 )
 
-# 2. Aggregate INPE monthly alerts per municipality (filtrando apenas Corte Raso)
+# Aggregate INPE monthly alerts per municipality
 valid_codes = set(geo["ibge_municipality_code"])
 inpe_valid = inpe[inpe["ibge_municipality_code"].isin(valid_codes)].copy()
 
@@ -156,7 +155,6 @@ inpe_desmat = (
     )
 )
 
-# Opcional: métricas auxiliares separadas (sem contaminar o corte raso)
 inpe_aux = (
     inpe_valid[inpe_valid["alert_class"].isin(["DEGRADACAO", "CICATRIZ_DE_QUEIMADA"])]
     .pivot_table(
@@ -175,7 +173,6 @@ inpe_aux = (
     )
 )
 
-# 3. Build balanced Municipality x Year x Month panel based on INPE period
 ym_grid = (
     inpe_valid[["year", "month"]]
     .drop_duplicates()
@@ -184,7 +181,7 @@ ym_grid = (
 )
 panel = geo.merge(ym_grid, how="cross")
 
-# 4. Merge INPE (fill months without alerts with 0)
+# Merge INPE (fill months without alerts with 0)
 panel = panel.merge(
     inpe_desmat,
     on=["ibge_municipality_code", "year", "month"],
@@ -221,7 +218,7 @@ panel["deforestation_zscore"] = (
     (panel["deforestation_area_km2"] - mun_mean) / mun_std.replace(0, np.nan)
 ).fillna(0.0).astype("float64")
 
-# 5. Merge TSE elected mayor mandate per (uf, join_name, year)
+# Merge TSE elected mayor mandate per (uf, join_name, year)
 panel["join_name"] = [
     _clean_muni_key(u, n) for u, n in zip(panel["uf"], panel["municipality_name"])
 ]
@@ -256,7 +253,7 @@ panel = panel.merge(
 panel["mayor_alignment"] = panel["mayor_alignment"].fillna("other")
 panel["mayor_mandate_year"] = (panel["year"] - panel["mayor_election_year"]).astype("Int64")
 
-# 6. Add Federal President mandate columns and combined "prefeito / presidente" key
+# Add Federal President mandate columns
 pres_lookup = ym_grid.copy()
 pres_tuples = [
     _get_president_info(int(y), int(m))
@@ -284,7 +281,7 @@ panel["mayor_president_alignment"] = (
 )
 panel["same_alignment"] = panel["mayor_alignment"] == panel["president_alignment"]
 
-# 7. Spatial join with nearest active INMET weather station per (year, month)
+# Spatial join with nearest active INMET weather station
 climate_panel = _assign_nearest_climate(geo, inmet)
 panel = panel.merge(
     climate_panel,
@@ -292,7 +289,7 @@ panel = panel.merge(
     how="left",
 )
 
-# 8. Save unified panel
+# Save
 panel.to_parquet(output_file, index=False)
 log(
     f"Saved unified panel with {len(panel)} rows and {len(panel.columns)} columns to {output_file}"
