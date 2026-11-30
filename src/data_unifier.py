@@ -131,14 +131,24 @@ inpe = pd.read_parquet(inpe_file)
 inmet = pd.read_parquet(inmet_file)
 tse = pd.read_parquet(tse_file)
 
+# Padroniza chave IBGE (7 dígitos string) para evitar falha silenciosa no filtro/merge
+geo["ibge_municipality_code"] = (
+    geo["ibge_municipality_code"].astype(str).str.strip().str.zfill(7)
+)
+inpe["ibge_municipality_code"] = (
+    inpe["ibge_municipality_code"].astype(str).str.strip().str.zfill(7)
+)
+
 log(
     f"Loaded datasets -> GEO: {len(geo)} | INPE: {len(inpe)} | INMET: {len(inmet)} | TSE: {len(tse)}"
 )
 
-# 2. Aggregate INPE monthly alerts per municipality (Amazon & Cerrado)
+# 2. Aggregate INPE monthly alerts per municipality (filtrando apenas Corte Raso)
 valid_codes = set(geo["ibge_municipality_code"])
-inpe_mun = (
-    inpe[inpe["ibge_municipality_code"].isin(valid_codes)]
+inpe_valid = inpe[inpe["ibge_municipality_code"].isin(valid_codes)].copy()
+
+inpe_desmat = (
+    inpe_valid[inpe_valid["alert_class"] == "DESMATAMENTO_CR"]
     .groupby(["ibge_municipality_code", "year", "month"], as_index=False)
     .agg(
         deforestation_area_km2=("area_km2", "sum"),
@@ -146,9 +156,28 @@ inpe_mun = (
     )
 )
 
+# Opcional: métricas auxiliares separadas (sem contaminar o corte raso)
+inpe_aux = (
+    inpe_valid[inpe_valid["alert_class"].isin(["DEGRADACAO", "CICATRIZ_DE_QUEIMADA"])]
+    .pivot_table(
+        index=["ibge_municipality_code", "year", "month"],
+        columns="alert_class",
+        values="area_km2",
+        aggfunc="sum",
+        fill_value=0.0,
+    )
+    .reset_index()
+    .rename(
+        columns={
+            "DEGRADACAO": "degradation_area_km2",
+            "CICATRIZ_DE_QUEIMADA": "burn_scar_area_km2",
+        }
+    )
+)
+
 # 3. Build balanced Municipality x Year x Month panel based on INPE period
 ym_grid = (
-    inpe_mun[["year", "month"]]
+    inpe_valid[["year", "month"]]
     .drop_duplicates()
     .sort_values(["year", "month"])
     .reset_index(drop=True)
@@ -157,15 +186,40 @@ panel = geo.merge(ym_grid, how="cross")
 
 # 4. Merge INPE (fill months without alerts with 0)
 panel = panel.merge(
-    inpe_mun,
+    inpe_desmat,
     on=["ibge_municipality_code", "year", "month"],
     how="left",
 )
-panel["deforestation_area_km2"] = panel["deforestation_area_km2"].fillna(0.0).astype("float64")
+if not inpe_aux.empty:
+    panel = panel.merge(
+        inpe_aux,
+        on=["ibge_municipality_code", "year", "month"],
+        how="left",
+    )
+
+for col in ["deforestation_area_km2", "degradation_area_km2", "burn_scar_area_km2"]:
+    if col not in panel.columns:
+        panel[col] = 0.0
+    panel[col] = panel[col].fillna(0.0).astype("float64")
+
 panel["alert_count"] = panel["alert_count"].fillna(0).astype("int64")
+
+safe_mun_area = panel["area_mun_km2"].replace(0, np.nan)
+
 panel["deforestation_pct"] = (
-    (panel["deforestation_area_km2"] / panel["area_mun_km2"]) * 100.0
-).astype("float64")
+    (panel["deforestation_area_km2"] / safe_mun_area) * 100.0
+).clip(lower=0.0, upper=100.0).fillna(0.0).astype("float64")
+
+mun_mean = panel.groupby("ibge_municipality_code")["deforestation_area_km2"].transform("mean")
+mun_std = panel.groupby("ibge_municipality_code")["deforestation_area_km2"].transform("std")
+
+panel["deforestation_rel_hist"] = (
+    panel["deforestation_area_km2"] / mun_mean.replace(0, np.nan)
+).fillna(0.0).astype("float64")
+
+panel["deforestation_zscore"] = (
+    (panel["deforestation_area_km2"] - mun_mean) / mun_std.replace(0, np.nan)
+).fillna(0.0).astype("float64")
 
 # 5. Merge TSE elected mayor mandate per (uf, join_name, year)
 panel["join_name"] = [
