@@ -10,6 +10,8 @@ if str(ROOT_DIR) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from dashboard.components.ml_tab import render_ml_tab, load_ml_predictions
+
 from dashboard.components.climate_tab import render_climate_tab
 from dashboard.components.combined_tab import render_combined_tab
 from dashboard.components.deforestation_tab import render_deforestation_tab
@@ -125,12 +127,13 @@ def main() -> None:
 
     filtered_panel = _apply_global_filters(panel_df, year_range, sel_ufs, sel_biomes, sel_munis)
 
-    tab_integrated, tab_inpe, tab_inmet, tab_tse = st.tabs(
+    tab_integrated, tab_inpe, tab_inmet, tab_tse, tab_ml = st.tabs(
         [
             "🔗 Análise Integrada",
             "🌳 Desmatamento (INPE)",
             "🌦️ Meteorologia (INMET)",
             "🗳️ Eleições (TSE)",
+            "🤖 Modelo (ML)",
         ]
     )
 
@@ -151,6 +154,11 @@ def main() -> None:
         tse_df = load_elections_data()
         filtered_tse = _apply_global_filters(tse_df, year_range, sel_ufs, sel_biomes, sel_munis)
         render_elections_tab(filtered_tse, pol_scope)
+
+    with tab_ml:
+        pred_df = load_ml_predictions()
+        filtered_pred = _apply_global_filters(pred_df, year_range, sel_ufs, sel_biomes, sel_munis)
+        render_ml_tab(filtered_pred)
 
 
 if __name__ == "__main__":
