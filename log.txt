@@ -80,3 +80,9 @@
 [2026-11-30 20:25:00] completo (+ política): R2=0.0815 MAE=0.1736
 [2026-11-30 20:25:17] Saved ML outputs to /home/gui/DataScience/desmatamento-clima-eleicoes-br/desmatamento-clima-eleicoes-br/data/processed/ml
 [2026-11-30 20:25:17] FINISHED ML TRAINING
+--------------------------------------------------
+[2026-12-02 09:24:24] BEGAN ML TRAINING
+[2026-12-02 09:24:32] base (tempo + clima): R2=0.0873 MAE=0.1727
+[2026-12-02 09:24:57] completo (+ política): R2=0.0815 MAE=0.1736
+[2026-12-02 09:25:39] Saved ML outputs to C:\Users\marco\OneDrive\Documentos\GitHub\desmatamento-clima-eleicoes-br\data\processed\ml
+[2026-12-02 09:25:39] FINISHED ML TRAINING
