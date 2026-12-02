@@ -1,5 +1,3 @@
-"""Modelos tipados e metadados das variáveis climáticas do dashboard."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,26 +7,12 @@ AggregationMode = Literal["mean", "sum"]
 
 
 @dataclass(frozen=True)
-class GlobalFilters:
-    """Filtros globais compartilhados entre as abas do dashboard."""
-
-    years: tuple[int, ...] = ()
-    regions: tuple[str, ...] = ()
-    ufs: tuple[str, ...] = ()
-    stations: tuple[str, ...] = ()
-    only_brazil_territory: bool = True
-
-
-@dataclass(frozen=True)
 class MetricSpec:
-    """Metadados de exibição e agregação para uma variável climática."""
-
     column: str
     label: str
     short_label: str
     unit: str
     default_agg: AggregationMode
-    supports_sum: bool
     colorscale: str
 
 
@@ -39,7 +23,6 @@ CLIMATE_METRICS: tuple[MetricSpec, ...] = (
         short_label="Temperatura",
         unit="°C",
         default_agg="mean",
-        supports_sum=False,
         colorscale="RdYlBu_r",
     ),
     MetricSpec(
@@ -48,34 +31,73 @@ CLIMATE_METRICS: tuple[MetricSpec, ...] = (
         short_label="Umidade Relativa",
         unit="%",
         default_agg="mean",
-        supports_sum=False,
         colorscale="YlGnBu",
     ),
     MetricSpec(
         column="precip_mm",
-        label="Precipitação — Soma Mensal (mm)",
-        short_label="Precipitação (Soma Mensal)",
+        label="Precipitação Acumulada (mm)",
+        short_label="Precipitação",
         unit="mm",
         default_agg="sum",
-        supports_sum=True,
         colorscale="Blues",
     ),
     MetricSpec(
         column="radiation_kj_m2",
-        label="Radiação Global — Soma Mensal (kJ/m²)",
-        short_label="Radiação Global (Soma Mensal)",
+        label="Radiação Global Acumulada (kJ/m²)",
+        short_label="Radiação Global",
         unit="kJ/m²",
         default_agg="sum",
-        supports_sum=True,
         colorscale="YlOrRd",
     ),
 )
 
-CLIMATE_METRIC_MAP: dict[str, MetricSpec] = {
-    spec.column: spec for spec in CLIMATE_METRICS
+CLIMATE_METRIC_MAP: dict[str, MetricSpec] = {spec.column: spec for spec in CLIMATE_METRICS}
+
+ALIGNMENT_LABELS: dict[str, str] = {
+    "far_left": "Extrema-Esquerda",
+    "left": "Esquerda",
+    "center_left": "Centro-Esquerda",
+    "center": "Centro",
+    "center_right": "Centro-Direita",
+    "right": "Direita",
+    "far_right": "Extrema-Direita",
+    "other": "Outros / Não Classificado",
 }
 
-MONTH_LABELS_PT: dict[int, str] = {
+ALIGNMENT_ORDER: list[str] = [
+    "Extrema-Esquerda",
+    "Esquerda",
+    "Centro-Esquerda",
+    "Centro",
+    "Centro-Direita",
+    "Direita",
+    "Extrema-Direita",
+    "Outros / Não Classificado",
+]
+
+ALIGNMENT_COLORS: dict[str, str] = {
+    "Extrema-Esquerda": "#7f0000",
+    "Esquerda": "#d32f2f",
+    "Centro-Esquerda": "#ef9a9a",
+    "Centro": "#9e9e9e",
+    "Centro-Direita": "#90caf9",
+    "Direita": "#1565c0",
+    "Extrema-Direita": "#0d2a6e",
+    "Outros / Não Classificado": "#b0bec5",
+}
+
+BLOC_MAP: dict[str, str] = {
+    "far_left": "Esquerda",
+    "left": "Esquerda",
+    "center_left": "Esquerda",
+    "center": "Centro",
+    "center_right": "Direita",
+    "right": "Direita",
+    "far_right": "Direita",
+    "other": "Outros",
+}
+
+MONTH_NAMES: dict[int, str] = {
     1: "Jan",
     2: "Fev",
     3: "Mar",
@@ -89,3 +111,13 @@ MONTH_LABELS_PT: dict[int, str] = {
     11: "Nov",
     12: "Dez",
 }
+
+MUNICIPAL_ELECTION_YEARS: frozenset[int] = frozenset({2000, 2004, 2008, 2012, 2016, 2020, 2024})
+GENERAL_ELECTION_YEARS: frozenset[int] = frozenset({2002, 2006, 2010, 2014, 2018, 2022, 2026})
+
+THERMO_HYDRIC_ORDER: list[str] = [
+    "Quente & Seco (ΔT≥0, ΔUR<0)",
+    "Quente & Úmido (ΔT≥0, ΔUR≥0)",
+    "Ameno & Seco (ΔT<0, ΔUR<0)",
+    "Ameno & Úmido (ΔT<0, ΔUR≥0)",
+]

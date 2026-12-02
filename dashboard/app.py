@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from dashboard.components.ml_tab import render_ml_tab, load_ml_predictions
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -10,12 +11,12 @@ if str(ROOT_DIR) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from dashboard.components.ml_tab import render_ml_tab, load_ml_predictions
-
-from dashboard.components.climate_tab import render_climate_tab
-from dashboard.components.combined_tab import render_combined_tab
-from dashboard.components.deforestation_tab import render_deforestation_tab
-from dashboard.components.elections_tab import render_elections_tab
+from dashboard.components import (
+    render_climate_tab,
+    render_combined_tab,
+    render_deforestation_tab,
+    render_elections_tab,
+)
 from dashboard.data_loader import (
     load_climate_data,
     load_deforestation_data,
@@ -37,28 +38,32 @@ def _apply_global_filters(
     ufs: list[str],
     biomes: list[str],
     munis: list[str],
+    station_ids: set[str] | None = None,
 ) -> pd.DataFrame:
     if df is None or df.empty:
         return df
 
     mask = pd.Series(True, index=df.index)
 
-    year_col = next((c for c in ["year", "ANO", "election_year"] if c in df.columns), None)
+    year_col = next((c for c in ("year", "election_year") if c in df.columns), None)
     if year_col:
         y_vals = pd.to_numeric(df[year_col], errors="coerce")
         mask &= (y_vals >= year_range[0]) & (y_vals <= year_range[1])
 
-    uf_col = next((c for c in ["uf", "UF"] if c in df.columns), None)
+    uf_col = next((c for c in ("uf", "UF") if c in df.columns), None)
     if uf_col and ufs:
         mask &= df[uf_col].astype(str).isin(ufs)
 
-    biome_col = next((c for c in ["biomes", "biome", "BIOMA"] if c in df.columns), None)
+    biome_col = next((c for c in ("biomes", "biome") if c in df.columns), None)
     if biome_col and biomes:
         mask &= df[biome_col].astype(str).isin(biomes)
 
-    muni_col = next((c for c in ["municipality_name", "NM_MUN"] if c in df.columns), None)
+    muni_col = "municipality_name" if "municipality_name" in df.columns else None
     if muni_col and munis:
         mask &= df[muni_col].astype(str).isin(munis)
+
+    if station_ids is not None and "station_id" in df.columns and "municipality_name" not in df.columns:
+        mask &= df["station_id"].astype(str).isin(station_ids)
 
     return df.loc[mask]
 
@@ -74,7 +79,7 @@ def main() -> None:
         min_year = int(panel_df["year"].dropna().min())
         max_year = int(panel_df["year"].dropna().max())
     else:
-        min_year, max_year = 2003, 2024
+        min_year, max_year = 2016, 2026
 
     avail_ufs = (
         sorted(panel_df["uf"].astype(str).dropna().unique().tolist())
@@ -123,9 +128,13 @@ def main() -> None:
             default=[],
             placeholder="Todos os Municípios",
         )
-        st.form_submit_button("🔄 Aplicar Filtros", use_container_width=True)
+        st.form_submit_button("Aplicar Filtros", width="stretch")
 
     filtered_panel = _apply_global_filters(panel_df, year_range, sel_ufs, sel_biomes, sel_munis)
+
+    scoped_station_ids: set[str] | None = None
+    if (sel_biomes or sel_munis) and "station_id" in filtered_panel.columns:
+        scoped_station_ids = set(filtered_panel["station_id"].astype(str).dropna().unique())
 
     tab_integrated, tab_inpe, tab_inmet, tab_tse, tab_ml = st.tabs(
         [
@@ -147,13 +156,20 @@ def main() -> None:
 
     with tab_inmet:
         inmet_df = load_climate_data()
-        filtered_inmet = _apply_global_filters(inmet_df, year_range, sel_ufs, sel_biomes, sel_munis)
+        filtered_inmet = _apply_global_filters(
+            inmet_df,
+            year_range,
+            sel_ufs,
+            sel_biomes,
+            sel_munis,
+            station_ids=scoped_station_ids,
+        )
         render_climate_tab(filtered_inmet)
 
     with tab_tse:
         tse_df = load_elections_data()
         filtered_tse = _apply_global_filters(tse_df, year_range, sel_ufs, sel_biomes, sel_munis)
-        render_elections_tab(filtered_tse, pol_scope)
+        render_elections_tab(filtered_tse, filtered_panel, pol_scope)
 
     with tab_ml:
         pred_df = load_ml_predictions()
