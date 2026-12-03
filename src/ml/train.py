@@ -33,10 +33,8 @@ p["y"] = np.log1p(p["deforestation_area_km2"])
 p["y_dm"] = p["y"] - p.groupby("ibge_municipality_code")["y"].transform("mean")
  
 TEMPO = ["month", "year"]
-CLIMA = ["anom_temp_c", "anom_humidity_pct", "anom_precip_mm",
-         "radiation_kj_m2", "station_distance_km"]
-POLITICA = ["mayor_alignment_score", "mayor_mandate_year",
-            "score_diff", "president_alignment_score"]
+CLIMA = ["temp_c", "humidity_pct", "precip_mm", "radiation_kj_m2"]
+POLITICA = ["mayor_alignment_score", "mayor_mandate_year", "president_alignment_score"]
  
 MODELOS = {
     "base (tempo + clima)": TEMPO + CLIMA,
